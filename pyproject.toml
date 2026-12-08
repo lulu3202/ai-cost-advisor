@@ -1,0 +1,16 @@
+[project]
+name = "ai-cost-advisor"
+version = "0.1.0"
+description = "Chat agent that finds the cheapest AI model that fits a workload"
+requires-python = ">=3.11"
+dependencies = ["fastapi", "openai", "uvicorn"]
+
+[dependency-groups]
+dev = ["httpx", "pytest"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

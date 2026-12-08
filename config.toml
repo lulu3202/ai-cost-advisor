@@ -1,0 +1,11 @@
+[model]
+provider = "openai"          # loads advisor/providers/openai.py
+name = "gpt-6.1-terra"
+
+[model.options]              # passed to the provider's adapter
+reasoning_effort = "low"
+
+[app]
+max_steps = 10               # most model calls per message
+pricing_file = "pricing.json"
+database = "data/quotes.db"

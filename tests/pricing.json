@@ -1,0 +1,108 @@
+{
+  "models": [
+    {
+      "id": "alpha-small",
+      "provider": "Example",
+      "capability": "basic",
+      "max_input_tokens": 100000,
+      "prices": {
+        "realtime": {
+          "input": 0.5,
+          "cached_input": 0.05,
+          "output": 2.0
+        },
+        "batch": {
+          "input": 0.25,
+          "cached_input": 0.025,
+          "output": 1.0
+        }
+      },
+      "source_url": "https://example.com/prices",
+      "retrieved": "2026-12-07",
+      "reasoning": false,
+      "latency": [
+        {
+          "effort": "none",
+          "metric": "time_to_first_token",
+          "seconds": 0.8,
+          "source_url": "https://example.com/alpha-small",
+          "retrieved": "2026-12-07"
+        }
+      ]
+    },
+    {
+      "id": "beta-mini",
+      "provider": "Example",
+      "capability": "basic",
+      "max_input_tokens": 100000,
+      "prices": {
+        "realtime": {
+          "input": 0.2,
+          "cached_input": 0.02,
+          "output": 0.8
+        },
+        "batch": {
+          "input": 0.1,
+          "cached_input": 0.01,
+          "output": 0.4
+        }
+      },
+      "source_url": "https://example.com/prices",
+      "retrieved": "2026-12-07",
+      "reasoning": true,
+      "latency": [
+        {
+          "effort": "low",
+          "metric": "time_to_first_answer_token",
+          "seconds": 4.0,
+          "source_url": "https://example.com/beta-mini",
+          "retrieved": "2026-12-07"
+        }
+      ]
+    },
+    {
+      "id": "delta-nano",
+      "provider": "Example",
+      "capability": "basic",
+      "max_input_tokens": 100000,
+      "prices": {
+        "realtime": {
+          "input": 0.3,
+          "cached_input": 0.03,
+          "output": 1.2
+        },
+        "batch": null
+      },
+      "source_url": "https://example.com/prices",
+      "retrieved": "2026-12-07",
+      "reasoning": false,
+      "latency": []
+    },
+    {
+      "id": "gamma-large",
+      "provider": "Example",
+      "capability": "advanced",
+      "max_input_tokens": 100000,
+      "prices": {
+        "realtime": {
+          "input": 3.0,
+          "cached_input": 0.3,
+          "output": 15.0
+        },
+        "batch": null
+      },
+      "source_url": "https://example.com/prices",
+      "retrieved": "2026-12-07",
+      "reasoning": false,
+      "latency": [
+        {
+          "effort": "none",
+          "metric": "time_to_first_token",
+          "seconds": 1.5,
+          "source_url": "https://example.com/gamma-large",
+          "retrieved": "2026-12-07"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+"""Reads config.toml."""
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class Config:
+    provider: str
+    model: str
+    options: dict
+    max_steps: int
+    pricing_file: Path
+    database: Path
+
+
+def load_config(path: Path = ROOT / "config.toml") -> Config:
+    data = tomllib.loads(path.read_text())
+    model, app = data["model"], data["app"]
+    return Config(
+        provider=model["provider"],
+        model=model["name"],
+        options=model.get("options", {}),
+        max_steps=app["max_steps"],
+        pricing_file=path.parent / app["pricing_file"],
+        database=path.parent / app["database"],
+    )

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Cost Advisor</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; max-width: 820px; height: 100dvh; padding: 20px 16px; display: flex;
+           flex-direction: column; font: 16px/1.5 system-ui, sans-serif; color: #1d2733; background: #f6f7f9; }
+    h1 { margin: 0 0 12px; font-size: 22px; }
+    #chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-bottom: 16px; }
+    #chat > * { flex-shrink: 0; overflow-wrap: anywhere; }
+    .bubble { max-width: 85%; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; }
+    .user { align-self: flex-end; background: #1f5fbf; color: #fff; }
+    .agent { align-self: flex-start; background: #fff; border: 1px solid #dde2e8; }
+    .card { background: #fff; border: 1px solid #dde2e8; border-left: 4px solid #1f5fbf; border-radius: 8px; padding: 12px 16px; }
+    .card.confirm { border-left-color: #b45309; }
+    .card h2 { margin: 0 0 4px; font-size: 17px; }
+    .card p, .card ul { margin: 6px 0; }
+    .small { font-size: 14px; color: #55606e; }
+    .scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 15px; }
+    th, td { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-bottom: 1px solid #e6eaee; overflow-wrap: normal; }
+    a { color: #1f5fbf; }
+    form, .buttons { display: flex; gap: 8px; }
+    textarea { flex: 1; padding: 10px; font: inherit; border: 1px solid #b8c0ca; border-radius: 8px; resize: vertical; }
+    button { padding: 8px 20px; font: inherit; border: 1px solid #1f5fbf; border-radius: 8px; background: #1f5fbf; color: #fff; cursor: pointer; }
+    button.plain { background: #fff; color: #1f5fbf; }
+    button:disabled { opacity: .5; cursor: default; }
+  </style>
+</head>
+<body>
+  <h1>AI Cost Advisor</h1>
+  <div id="chat" aria-live="polite"></div>
+  <form>
+    <textarea rows="3" aria-label="Your message" placeholder="Describe your AI workload" maxlength="20000" required autofocus></textarea>
+    <button>Send</button>
+  </form>
+
+  <script>
+    const chat = document.querySelector("#chat");
+    const form = document.querySelector("form");
+    const input = document.querySelector("textarea");
+    const sendButton = form.querySelector("button");
+    let chatId = null;
+
+    // Builds an element. Text is always added as plain text, never as HTML.
+    function el(tag, className, ...children) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      node.append(...children.filter((child) => child != null));
+      return node;
+    }
+    function link(text, url) {
+      const node = el("a", "", text);
+      if (url.startsWith("https://")) node.href = url;
+      node.target = "_blank";
+      node.rel = "noopener";
+      return node;
+    }
+    function show(node) {
+      chat.append(node);
+      node.scrollIntoView({ block: "end" });
+      return node;
+    }
+    const bubble = (text, who) => el("div", "bubble " + who, text);
+    const list = (items) => el("ul", "small", ...items.map((item) => el("li", "", item)));
+
+    // ---------- Cards, built straight from tool results ----------
+
+    function workloadLine(w) {
+      return el("p", "small", `${w.requests_per_day} requests a day, ${w.input_tokens_per_request} input and ` +
+        `${w.output_tokens_per_request} output tokens each, ${w.cache_hit_percent}% cache hits, ` +
+        (w.mode === "batch" ? "batch" : "real-time"));
+    }
+    function latencyLine(figure) {
+      return el("div", "", `${figure.seconds} s to ${figure.metric.replace("time to ", "")} (effort: ${figure.effort}). `,
+        link(`Artificial Analysis, ${figure.retrieved}`, figure.source_url));
+    }
+    function latencyCell(entry) {
+      if (entry.latency_warning) return el("td", "", entry.latency_warning);
+      return el("td", "", ...(entry.latency || []).map(latencyLine));
+    }
+    function priceSource(e) {
+      return el("p", "small", link(`Price source, ${e.price_date}`, e.price_source));
+    }
+
+    function compareCard(r) {
+      const realtime = r.workload.mode === "realtime";
+      const card = el("div", "card",
+        el("h2", "", r.ranked.length ? `Cheapest fit: ${r.ranked[0].model} at ${r.ranked[0].monthly_cost} a month` : "No model fits yet"),
+        workloadLine(r.workload),
+        el("p", "small", `Needs ${r.capability} capability or better` + (realtime ? `, with an answer starting within ${r.max_latency_seconds} s` : "")));
+      if (r.ranked.length) {
+        const head = ["Model", "Monthly cost", "Estimate"].concat(realtime ? ["Latency"] : []);
+        card.append(el("div", "scroll", el("table", "",
+          el("thead", "", el("tr", "", ...head.map((h) => el("th", "", h)))),
+          el("tbody", "", ...r.ranked.map((e) => el("tr", "", el("td", "", e.model), el("td", "", e.monthly_cost),
+            el("td", "", e.estimate_id), realtime ? latencyCell(e) : null))))));
+      }
+      if (r.latency_note) card.append(el("p", "", r.latency_note));
+      if (r.ask_user_whether_to_include.length) {
+        card.append(el("p", "", "No latency benchmark. Include anyway?"),
+          list(r.ask_user_whether_to_include.map((e) => `${e.model}, ${e.monthly_cost} a month`)));
+      }
+      if (r.left_out.length) {
+        card.append(el("details", "small", el("summary", "", `Left out (${r.left_out.length})`),
+          el("ul", "", ...r.left_out.map((m) => el("li", "", `${m.model}: ${m.reason}`, ...m.latency.map(latencyLine))))));
+      }
+      if (r.ranked.length) card.append(el("p", "small", "Assumptions for the cheapest fit:"), list(r.ranked[0].assumptions), priceSource(r.ranked[0]));
+      return card;
+    }
+    function costCard(e) {
+      return el("div", "card", el("h2", "", `${e.model}: ${e.monthly_cost} a month`), workloadLine(e.workload),
+        el("p", "small", `Uncached input ${e.breakdown.uncached_input}, cached input ${e.breakdown.cached_input}, output ${e.breakdown.output}. Estimate ${e.estimate_id}.`),
+        list(e.assumptions), priceSource(e));
+    }
+    function quoteCard(q) {
+      return el("div", "card", el("h2", "", `Quote ${q.id}: ${q.status}`),
+        el("p", "", `${q.customer}: ${q.estimate.model} at ${q.estimate.monthly_cost} a month`),
+        q.withdraw_reason ? el("p", "small", `Reason: ${q.withdraw_reason}`) : null);
+    }
+    function makeCard({ tool, result }) {
+      if (tool === "compare_models") return compareCard(result);
+      if (tool === "calculate_cost") return costCard(result);
+      return quoteCard(result);
+    }
+    function confirmCard(action) {
+      const { id, customer, estimate } = action.quote;
+      const publish = action.tool === "publish_quote";
+      const yes = el("button", "", "Confirm");
+      const no = el("button", "plain", "Cancel");
+      const card = el("div", "card confirm",
+        el("h2", "", publish ? `Publish quote ${id}?` : `Withdraw quote ${id}?`),
+        el("p", "", `${customer}: ${estimate.model} at ${estimate.monthly_cost} a month`),
+        action.reason ? el("p", "small", `Reason: ${action.reason}`) : null,
+        el("div", "buttons", yes, no));
+      const answer = async (approved) => {
+        yes.disabled = no.disabled = true;
+        const ok = await request("/api/confirm", { chat_id: chatId, action_id: action.id, approved });
+        if (!ok) yes.disabled = no.disabled = false;
+      };
+      yes.onclick = () => answer(true);
+      no.onclick = () => answer(false);
+      return card;
+    }
+
+    // ---------- Talking to the server ----------
+
+    async function request(url, body) {
+      sendButton.disabled = true;
+      const thinking = show(bubble("Thinking…", "agent"));
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "");
+        chatId = data.chat_id;
+        thinking.remove();
+        data.cards.forEach((card) => show(makeCard(card)));
+        if (data.reply) show(bubble(data.reply, "agent"));
+        if (data.pending) show(confirmCard(data.pending));
+        else sendButton.disabled = false;
+        return true;
+      } catch (error) {
+        thinking.remove();
+        show(bubble(error.message || "Something went wrong. Check that the app is running, then try again.", "agent"));
+        sendButton.disabled = url === "/api/confirm";
+        return false;
+      }
+    }
+
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const message = input.value.trim();
+      if (!message || sendButton.disabled) return;
+      input.value = "";
+      show(bubble(message, "user"));
+      request("/api/chat", { chat_id: chatId, message });
+    };
+    input.onkeydown = (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    };
+
+    show(bubble("Hello! Describe your AI workload and I'll find the cheapest model that fits.", "agent"));
+  </script>
+</body>
+</html>
