@@ -1,4 +1,4 @@
-"""The six tools: what the model is told about them, argument checks, and what they do."""
+"""The tools: what the model is told about them, argument checks, and what they do."""
 
 import json
 from decimal import Decimal
@@ -30,19 +30,30 @@ def arg(types, description: str, **extra) -> dict:
 
 
 WORKLOAD = {
-    "requests_per_day": arg("number", "Average requests per day."),
-    "input_tokens": arg("number", "Average input tokens per request, cached and uncached together."),
-    "output_tokens": arg("number", "Average output tokens per request, including reasoning tokens."),
+    "calls_per_day": arg("number", "Average model calls per day. One user request may make several."),
+    "input_tokens": arg("number", "Average input tokens per call, cached and uncached together."),
+    "answer_tokens": arg("number", "Average visible answer tokens per call, without thinking."),
+    "thinking_tokens": arg("number", "Average thinking tokens per call when thinking is on."),
     "cache_hit_percent": arg("number", "Share of input tokens read from cache. Write 50 for 50%."),
     "mode": arg("string", "realtime if someone is waiting, batch if it can take hours.", enum=costs.MODES),
 }
 
 TOOLS = [
+    define("show_workload_form",
+           "Show the user a form filled in with your best guesses, for them to check and submit.",
+           use_case=arg("string", "The use case, in a few words."),
+           **WORKLOAD,
+           max_latency_seconds=arg(["number", "null"],
+                                   "Longest acceptable wait before the answer starts. Null only for batch."),
+           capability=arg("string", "Lowest capability that will do.", enum=costs.CAPABILITIES),
+           given_by_user=arg("array", "Names of the fields whose values the user gave. The rest are marked as guesses.",
+                             items={"type": "string"})),
     define("get_prices", "Get list prices per million tokens, with source and date.",
            provider=arg(["string", "null"], "Only this provider, or null for all."),
            model=arg(["string", "null"], "Only this model id, or null for all.")),
     define("calculate_cost", "Calculate one model's monthly cost. Every workload value must come from the user.",
-           model=arg("string", "Model id."), **WORKLOAD),
+           model=arg("string", "Model id."),
+           thinking=arg("string", "Whether the model runs with thinking.", enum=["on", "off"]), **WORKLOAD),
     define("compare_models",
            "Rank the models that fit a workload, cheapest first. Every value must come from the user.",
            **WORKLOAD,
@@ -122,8 +133,12 @@ class Toolbox:
             "retrieved": m["retrieved"],
         } for m in found]}
 
-    def calculate_cost(self, model, **workload) -> dict:
-        result = costs.estimate(costs.find_model(self.models, model), costs.Workload(**workload))
+    def show_workload_form(self, **fields) -> dict:
+        """The page draws the form from this result. Nothing is calculated."""
+        return {k: str(v) if isinstance(v, Decimal) else v for k, v in fields.items()}
+
+    def calculate_cost(self, model, thinking, **workload) -> dict:
+        result = costs.estimate(costs.find_model(self.models, model), costs.Workload(**workload), thinking)
         return result | {"estimate_id": self.quotes.add_estimate(result)}
 
     def compare_models(self, max_latency_seconds, capability, include_unbenchmarked, **workload) -> dict:

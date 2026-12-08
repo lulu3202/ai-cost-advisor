@@ -85,22 +85,24 @@ def find_model(models: list[dict], model_id: str) -> dict:
 
 @dataclass(frozen=True)
 class Workload:
-    requests_per_day: Decimal
+    calls_per_day: Decimal
     input_tokens: Decimal
-    output_tokens: Decimal
+    answer_tokens: Decimal
+    thinking_tokens: Decimal
     cache_hit_percent: Decimal
     mode: str
 
     def __post_init__(self):
-        for name in ("requests_per_day", "input_tokens", "output_tokens", "cache_hit_percent"):
+        for name in ("calls_per_day", "input_tokens", "answer_tokens", "thinking_tokens",
+                     "cache_hit_percent"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, Decimal)):
                 raise CostError(f"{name} must be a number")
             if not 0 <= value <= 10**12:
                 raise CostError(f"{name} must be between 0 and a trillion")
             object.__setattr__(self, name, Decimal(value))
-        if self.requests_per_day == 0:
-            raise CostError("requests_per_day must be above 0")
+        if self.calls_per_day == 0:
+            raise CostError("calls_per_day must be above 0")
         if self.cache_hit_percent > 100:
             raise CostError("cache_hit_percent must be between 0 and 100")
         if self.mode not in MODES:
@@ -108,9 +110,10 @@ class Workload:
 
     def describe(self) -> dict:
         return {
-            "requests_per_day": plain(self.requests_per_day),
-            "input_tokens_per_request": plain(self.input_tokens),
-            "output_tokens_per_request": plain(self.output_tokens),
+            "calls_per_day": plain(self.calls_per_day),
+            "input_tokens_per_call": plain(self.input_tokens),
+            "answer_tokens_per_call": plain(self.answer_tokens),
+            "thinking_tokens_per_call": plain(self.thinking_tokens),
             "cache_hit_percent": plain(self.cache_hit_percent),
             "mode": self.mode,
         }
@@ -118,38 +121,59 @@ class Workload:
 
 # ---------- Cost of one model ----------
 
-def monthly_cost(model: dict, workload: Workload) -> dict[str, Decimal]:
+def thinking_for(model: dict, figure: dict) -> str:
+    """Whether a latency figure was measured with thinking on or off."""
+    return "on" if model["reasoning"] and figure["effort"] != "none" else "off"
+
+
+def thinking_settings(model: dict) -> list[str]:
+    """The settings a model offers. A "none" effort level means thinking can be turned off."""
+    if not model["reasoning"]:
+        return ["off"]
+    can_turn_off = any(f["effort"] == "none" for f in model["latency"])
+    return ["off", "on"] if can_turn_off else ["on"]
+
+
+def monthly_cost(model: dict, workload: Workload, thinking: str) -> dict[str, Decimal]:
     """The exact monthly cost, split into parts."""
+    if thinking not in thinking_settings(model):
+        raise CostError(f"{model['id']} can't run with thinking {thinking}")
     if workload.input_tokens > model["max_input_tokens"]:
-        raise CostError(f"its listed prices only cover requests up to {model['max_input_tokens']:,} input tokens")
+        raise CostError(f"its listed prices only cover calls up to {model['max_input_tokens']:,} input tokens")
     prices = model["prices"][workload.mode]
     if prices is None:
         raise CostError("no batch price")
 
-    requests = workload.requests_per_day * DAYS_PER_MONTH
-    input_millions = requests * workload.input_tokens / MILLION
+    calls = workload.calls_per_day * DAYS_PER_MONTH
+    input_millions = calls * workload.input_tokens / MILLION
     cached_millions = input_millions * workload.cache_hit_percent / 100
-    output_millions = requests * workload.output_tokens / MILLION
+    answer_millions = calls * workload.answer_tokens / MILLION
+    thinking_millions = calls * workload.thinking_tokens / MILLION if thinking == "on" else 0
     cached_price = prices["input"] if prices["cached_input"] is None else prices["cached_input"]
 
     parts = {
         "uncached_input": (input_millions - cached_millions) * prices["input"],
         "cached_input": cached_millions * cached_price,
-        "output": output_millions * prices["output"],
+        "answer": answer_millions * prices["output"],
+        "thinking": thinking_millions * prices["output"],  # charged as output
     }
     return parts | {"total": sum(parts.values())}
 
 
-def estimate(model: dict, workload: Workload) -> dict:
+def estimate(model: dict, workload: Workload, thinking: str) -> dict:
     """A monthly estimate, ready to show or save."""
-    parts = monthly_cost(model, workload)
+    parts = monthly_cost(model, workload, thinking)
     prices = model["prices"][workload.mode]
     assumptions = [
         f"A {DAYS_PER_MONTH}-day month with the same traffic every day.",
-        "Output tokens include any reasoning tokens.",
-        "Cache-write and cache-storage fees are not included.",
+        "Cache-write and cache-storage fees, images, audio and paid extras are not included.",
         f"List prices read on {model['retrieved']}.",
     ]
+    if thinking == "on":
+        assumptions.append("The same thinking-token count is used for every model and effort level. "
+                           "Real use varies, so measure it in a trial.")
+        if workload.thinking_tokens == 0:
+            assumptions.append("This model always thinks, so 0 thinking tokens is probably too low.")
     if prices["cached_input"] is None:
         assumptions.append("No cached price is listed, so cached input is charged at the full price.")
     if model.get("price_note"):
@@ -157,6 +181,7 @@ def estimate(model: dict, workload: Workload) -> dict:
     return {
         "model": model["id"],
         "provider": model["provider"],
+        "thinking": thinking,
         "monthly_cost": money(parts.pop("total")),
         "breakdown": {name: money(amount) for name, amount in parts.items()},
         "workload": workload.describe(),
@@ -175,46 +200,53 @@ def show_prices(prices: dict | None) -> dict | None:
 
 def compare(models: list[dict], workload: Workload, capability: str,
             max_latency_seconds=None, include_unbenchmarked=()) -> dict:
-    """Ranks the models that fit, cheapest first."""
+    """Ranks the models that fit, cheapest first. Thinking on and thinking off are ranked separately."""
     realtime = workload.mode == "realtime"
     if realtime and (max_latency_seconds is None or max_latency_seconds <= 0):
         raise CostError("max_latency_seconds is needed for a realtime workload and must be above 0")
 
     fits, undecided, left_out = [], [], []
     for model in models:
-        def leave_out(reason, latency=()):
-            left_out.append({"model": model["id"], "reason": reason, "latency": list(latency)})
-
         if CAPABILITIES.index(model["capability"]) < CAPABILITIES.index(capability):
-            leave_out(f"capability is only {model['capability']}")
-            continue
-        try:
-            cost = monthly_cost(model, workload)["total"]
-        except CostError as error:
-            leave_out(str(error))
+            left_out.append({"model": model["id"], "reason": f"capability is only {model['capability']}", "latency": []})
             continue
 
-        entry = estimate(model, workload)
-        if realtime:
-            figures = sorted(model["latency"], key=lambda f: f["seconds"])
-            fast_enough = [f for f in figures if f["seconds"] <= max_latency_seconds]
-            if figures and not fast_enough:
-                leave_out(f"too slow, at {figures[0]['seconds']} s or more", [show_latency(figures[0])])
-                continue
-            entry["latency"] = [show_latency(f) for f in fast_enough]
-            if not figures:
-                entry["latency_warning"] = "latency not benchmarked"
-                if model["id"] not in include_unbenchmarked:
-                    undecided.append((cost, model["id"], entry))
+        settings = thinking_settings(model)
+        if workload.thinking_tokens == 0 and "off" in settings:
+            settings = ["off"]
+        for thinking in settings:
+            try:
+                entry = estimate(model, workload, thinking)
+            except CostError as error:
+                left_out.append({"model": model["id"], "reason": str(error), "latency": []})
+                break
+            row = (monthly_cost(model, workload, thinking)["total"], model["id"], thinking, entry)
+
+            if realtime:
+                figures = sorted((f for f in model["latency"] if thinking_for(model, f) == thinking),
+                                 key=lambda f: f["seconds"])
+                fast_enough = [f for f in figures if f["seconds"] <= max_latency_seconds]
+                if figures and not fast_enough:
+                    left_out.append({
+                        "model": model["id"],
+                        "reason": f"too slow with thinking {thinking}, at {figures[0]['seconds']} s or more",
+                        "latency": [show_latency(figures[0])],
+                    })
                     continue
-        fits.append((cost, model["id"], entry))
+                entry["latency"] = [show_latency(f) for f in fast_enough]
+                if not figures:
+                    entry["latency_warning"] = "latency not benchmarked"
+                    if model["id"] not in include_unbenchmarked:
+                        undecided.append(row)
+                        continue
+            fits.append(row)
 
     return {
         "workload": workload.describe(),
         "capability": capability,
         "max_latency_seconds": plain(Decimal(max_latency_seconds)) if realtime else None,
-        "ranked": [entry for _, _, entry in sorted(fits, key=lambda f: f[:2])],
-        "ask_user_whether_to_include": [entry for _, _, entry in sorted(undecided, key=lambda f: f[:2])],
+        "ranked": [row[-1] for row in sorted(fits, key=lambda row: row[:3])],
+        "ask_user_whether_to_include": [row[-1] for row in sorted(undecided, key=lambda row: row[:3])],
         "left_out": left_out,
         "latency_note": BENCHMARK_NOTE if realtime else None,
     }

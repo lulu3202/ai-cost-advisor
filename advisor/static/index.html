@@ -23,7 +23,13 @@
     table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 15px; }
     th, td { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; border-bottom: 1px solid #e6eaee; overflow-wrap: normal; }
     a { color: #1f5fbf; }
-    form, .buttons { display: flex; gap: 8px; }
+    #send, .buttons { display: flex; gap: 8px; }
+    .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+    .fields label { display: flex; flex-direction: column; font-size: 14px; }
+    .fields label[hidden] { display: none; }
+    .fields input, .fields select { padding: 8px; font: inherit; font-size: 16px; border: 1px solid #b8c0ca; border-radius: 6px; background: #fff; }
+    .guess input, .guess select { background: #fff7e6; border-color: #d9a441; }
+    .tag { color: #8a4b08; }
     textarea { flex: 1; padding: 10px; font: inherit; border: 1px solid #b8c0ca; border-radius: 8px; resize: vertical; }
     button { padding: 8px 20px; font: inherit; border: 1px solid #1f5fbf; border-radius: 8px; background: #1f5fbf; color: #fff; cursor: pointer; }
     button.plain { background: #fff; color: #1f5fbf; }
@@ -33,14 +39,14 @@
 <body>
   <h1>AI Cost Advisor</h1>
   <div id="chat" aria-live="polite"></div>
-  <form>
-    <textarea rows="3" aria-label="Your message" placeholder="Describe your AI workload" maxlength="20000" required autofocus></textarea>
+  <form id="send">
+    <textarea rows="3" aria-label="Your message" placeholder="Describe your AI use case in one line, such as: support chatbot for an online shop" maxlength="20000" required autofocus></textarea>
     <button>Send</button>
   </form>
 
   <script>
     const chat = document.querySelector("#chat");
-    const form = document.querySelector("form");
+    const form = document.querySelector("#send");
     const input = document.querySelector("textarea");
     const sendButton = form.querySelector("button");
     let chatId = null;
@@ -70,8 +76,8 @@
     // ---------- Cards, built straight from tool results ----------
 
     function workloadLine(w) {
-      return el("p", "small", `${w.requests_per_day} requests a day, ${w.input_tokens_per_request} input and ` +
-        `${w.output_tokens_per_request} output tokens each, ${w.cache_hit_percent}% cache hits, ` +
+      return el("p", "small", `${w.calls_per_day} calls a day. Tokens per call: ${w.input_tokens_per_call} input, ` +
+        `${w.answer_tokens_per_call} answer, ${w.thinking_tokens_per_call} thinking. ${w.cache_hit_percent}% cache hits, ` +
         (w.mode === "batch" ? "batch" : "real-time"));
     }
     function latencyLine(figure) {
@@ -89,20 +95,20 @@
     function compareCard(r) {
       const realtime = r.workload.mode === "realtime";
       const card = el("div", "card",
-        el("h2", "", r.ranked.length ? `Cheapest fit: ${r.ranked[0].model} at ${r.ranked[0].monthly_cost} a month` : "No model fits yet"),
+        el("h2", "", r.ranked.length ? `Cheapest fit: ${r.ranked[0].model}, thinking ${r.ranked[0].thinking}, at ${r.ranked[0].monthly_cost} a month` : "No model fits yet"),
         workloadLine(r.workload),
         el("p", "small", `Needs ${r.capability} capability or better` + (realtime ? `, with an answer starting within ${r.max_latency_seconds} s` : "")));
       if (r.ranked.length) {
-        const head = ["Model", "Monthly cost", "Estimate"].concat(realtime ? ["Latency"] : []);
+        const head = ["Model", "Thinking", "Monthly cost", "Estimate"].concat(realtime ? ["Latency"] : []);
         card.append(el("div", "scroll", el("table", "",
           el("thead", "", el("tr", "", ...head.map((h) => el("th", "", h)))),
-          el("tbody", "", ...r.ranked.map((e) => el("tr", "", el("td", "", e.model), el("td", "", e.monthly_cost),
+          el("tbody", "", ...r.ranked.map((e) => el("tr", "", el("td", "", e.model), el("td", "", e.thinking), el("td", "", e.monthly_cost),
             el("td", "", e.estimate_id), realtime ? latencyCell(e) : null))))));
       }
       if (r.latency_note) card.append(el("p", "", r.latency_note));
       if (r.ask_user_whether_to_include.length) {
         card.append(el("p", "", "No latency benchmark. Include anyway?"),
-          list(r.ask_user_whether_to_include.map((e) => `${e.model}, ${e.monthly_cost} a month`)));
+          list(r.ask_user_whether_to_include.map((e) => `${e.model}, thinking ${e.thinking}, ${e.monthly_cost} a month`)));
       }
       if (r.left_out.length) {
         card.append(el("details", "small", el("summary", "", `Left out (${r.left_out.length})`),
@@ -112,28 +118,82 @@
       return card;
     }
     function costCard(e) {
-      return el("div", "card", el("h2", "", `${e.model}: ${e.monthly_cost} a month`), workloadLine(e.workload),
-        el("p", "small", `Uncached input ${e.breakdown.uncached_input}, cached input ${e.breakdown.cached_input}, output ${e.breakdown.output}. Estimate ${e.estimate_id}.`),
+      return el("div", "card", el("h2", "", `${e.model}, thinking ${e.thinking}: ${e.monthly_cost} a month`), workloadLine(e.workload),
+        el("p", "small", `Uncached input ${e.breakdown.uncached_input}, cached input ${e.breakdown.cached_input}, answer ${e.breakdown.answer}, thinking ${e.breakdown.thinking}. Estimate ${e.estimate_id}.`),
         list(e.assumptions), priceSource(e));
+    }
+    function quoteLine({ customer, estimate: e }) {
+      return `${customer}: ${e.model}${e.thinking ? `, thinking ${e.thinking},` : ""} at ${e.monthly_cost} a month`;
     }
     function quoteCard(q) {
       return el("div", "card", el("h2", "", `Quote ${q.id}: ${q.status}`),
-        el("p", "", `${q.customer}: ${q.estimate.model} at ${q.estimate.monthly_cost} a month`),
+        el("p", "", quoteLine(q)),
         q.withdraw_reason ? el("p", "small", `Reason: ${q.withdraw_reason}`) : null);
     }
+    // ---------- The workload form, filled in by the agent for the user to check ----------
+
+    const FIELDS = [
+      { name: "calls_per_day", label: "Model calls per day", hint: "One user request may make several" },
+      { name: "input_tokens", label: "Input tokens per call" },
+      { name: "answer_tokens", label: "Answer tokens per call" },
+      { name: "thinking_tokens", label: "Thinking tokens per call", hint: "0 if you want thinking off" },
+      { name: "cache_hit_percent", label: "Cache hit rate (%)", max: 100 },
+      { name: "mode", label: "Real-time or batch", choices: { realtime: "Real-time", batch: "Batch" } },
+      { name: "max_latency_seconds", label: "Longest wait for the answer to start (seconds)" },
+      { name: "capability", label: "Capability needed", choices: { basic: "Basic", standard: "Standard", advanced: "Advanced" } },
+    ];
+
+    function workloadForm(values) {
+      const inputs = {}, labels = {};
+      const grid = el("div", "fields");
+      for (const field of FIELDS) {
+        const box = inputs[field.name] = el(field.choices ? "select" : "input", "");
+        if (field.choices) {
+          for (const [value, text] of Object.entries(field.choices)) box.append(new Option(text, value));
+        } else {
+          Object.assign(box, { type: "number", min: 0, step: "any", max: field.max ?? "" });
+        }
+        box.value = values[field.name] ?? "";
+        const guess = !values.given_by_user.includes(field.name);
+        const tag = guess ? el("span", "tag", "AI guess") : null;
+        const label = labels[field.name] = el("label", guess ? "guess" : "", field.label, box, tag,
+          field.hint ? el("span", "small", field.hint) : null);
+        box.oninput = () => { label.className = ""; if (tag) tag.remove(); };
+        grid.append(label);
+      }
+      const hideWait = () => { labels.max_latency_seconds.hidden = inputs.mode.value === "batch"; };
+      inputs.mode.addEventListener("input", hideWait);
+      hideWait();
+
+      const button = el("button", "", "Use these values");
+      const card = el("form", "card", el("h2", "", `Check these details: ${values.use_case}`),
+        el("p", "small", "Change anything that's wrong. Clear a field if you're not sure, and the agent will ask."),
+        grid, button);
+      card.onsubmit = (event) => {
+        event.preventDefault();
+        if (sendButton.disabled) return;
+        const lines = FIELDS.filter((f) => !labels[f.name].hidden).map((f) =>
+          `${f.label}: ${inputs[f.name].value === "" ? "not sure" : f.choices ? f.choices[inputs[f.name].value] : inputs[f.name].value}`);
+        [button, ...Object.values(inputs)].forEach((node) => { node.disabled = true; });
+        sendMessage([`Use case: ${values.use_case}`, ...lines].join("\n"));
+      };
+      return card;
+    }
+
     function makeCard({ tool, result }) {
+      if (tool === "show_workload_form") return workloadForm(result);
       if (tool === "compare_models") return compareCard(result);
       if (tool === "calculate_cost") return costCard(result);
       return quoteCard(result);
     }
     function confirmCard(action) {
-      const { id, customer, estimate } = action.quote;
+      const { id } = action.quote;
       const publish = action.tool === "publish_quote";
       const yes = el("button", "", "Confirm");
       const no = el("button", "plain", "Cancel");
       const card = el("div", "card confirm",
         el("h2", "", publish ? `Publish quote ${id}?` : `Withdraw quote ${id}?`),
-        el("p", "", `${customer}: ${estimate.model} at ${estimate.monthly_cost} a month`),
+        el("p", "", quoteLine(action.quote)),
         action.reason ? el("p", "small", `Reason: ${action.reason}`) : null,
         el("div", "buttons", yes, no));
       const answer = async (approved) => {
@@ -174,13 +234,17 @@
       }
     }
 
+    function sendMessage(message) {
+      show(bubble(message, "user"));
+      request("/api/chat", { chat_id: chatId, message });
+    }
+
     form.onsubmit = (event) => {
       event.preventDefault();
       const message = input.value.trim();
       if (!message || sendButton.disabled) return;
       input.value = "";
-      show(bubble(message, "user"));
-      request("/api/chat", { chat_id: chatId, message });
+      sendMessage(message);
     };
     input.onkeydown = (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -189,7 +253,7 @@
       }
     };
 
-    show(bubble("Hello! Describe your AI workload and I'll find the cheapest model that fits.", "agent"));
+    show(bubble("Hello! Tell me your AI use case in one line. I'll suggest the details for you to check, then find the cheapest model that fits.", "agent"));
   </script>
 </body>
 </html>

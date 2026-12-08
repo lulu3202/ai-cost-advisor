@@ -12,7 +12,7 @@ def make_agent(toolbox, *answers, max_steps=10):
 
 @pytest.fixture
 def draft(toolbox):
-    return toolbox.save_quote(toolbox.calculate_cost("alpha-small", **CHATBOT)["estimate_id"], "Acme")["id"]
+    return toolbox.save_quote(toolbox.calculate_cost("alpha-small", "off", **CHATBOT)["estimate_id"], "Acme")["id"]
 
 
 def test_invented_amount_is_corrected_then_blocked(toolbox):
@@ -70,13 +70,23 @@ def test_confirm_works_only_once(toolbox, quotes, draft):
 
 
 def test_two_publishes_at_once_each_need_confirming(toolbox, quotes, draft):
-    second = toolbox.save_quote(toolbox.calculate_cost("beta-mini", **CHATBOT)["estimate_id"], "Beta Ltd")["id"]
+    second = toolbox.save_quote(toolbox.calculate_cost("beta-mini", "on", **CHATBOT)["estimate_id"], "Beta Ltd")["id"]
     both = Message("assistant", tool_calls=use("publish_quote", quote_id=draft).tool_calls
                    + use("publish_quote", quote_id=second).tool_calls)
     agent = make_agent(toolbox, both, say("Done."))
     turn = agent.confirm(agent.send("Publish both").pending["id"], True)
     assert turn.pending["quote"]["id"] == second
     assert quotes.get(second)["status"] == "draft"
+
+
+def test_form_is_shown_with_guesses_and_prices_nothing(toolbox):
+    fields = {k: v for k, v in COMPARE.items() if k != "include_unbenchmarked"} | {"max_latency_seconds": 1.5}
+    agent = make_agent(toolbox, use("show_workload_form", use_case="Chatbot", given_by_user=["calls_per_day"], **fields),
+                       say("Please check the form."))
+    turn = agent.send("A chatbot with 10,000 calls a day")
+    assert [card["tool"] for card in turn.cards] == ["show_workload_form"]
+    assert turn.cards[0]["result"]["given_by_user"] == ["calls_per_day"]
+    assert turn.cards[0]["result"]["max_latency_seconds"] == "1.5"
 
 
 def test_provider_errors_are_shown(toolbox):

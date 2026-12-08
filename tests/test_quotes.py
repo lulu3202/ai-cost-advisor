@@ -7,7 +7,7 @@ from tests.helpers import CHATBOT, COMPARE
 
 @pytest.fixture
 def quote(toolbox):
-    estimate = toolbox.calculate_cost("alpha-small", **CHATBOT)
+    estimate = toolbox.calculate_cost("alpha-small", "off", **CHATBOT)
     return toolbox.save_quote(estimate["estimate_id"], "Acme")
 
 
@@ -33,7 +33,7 @@ def test_steps_cannot_be_repeated_or_skipped(quotes, quote):
 def test_quote_needs_a_real_estimate_and_a_customer(toolbox):
     with pytest.raises(QuoteError):
         toolbox.save_quote("E-invented", "Acme")
-    estimate = toolbox.calculate_cost("alpha-small", **CHATBOT)
+    estimate = toolbox.calculate_cost("alpha-small", "off", **CHATBOT)
     with pytest.raises(QuoteError):
         toolbox.save_quote(estimate["estimate_id"], "  ")
 
@@ -52,8 +52,8 @@ def test_latency_figures_stay_out_of_quotes(toolbox):
     ("publish_quote", '{"quote_id": 5}'),
     ("publish_quote", '{"quote_id": "Q-1", "approved": true}'),
     ("calculate_cost", '{"model": "alpha-small"}'),
-    ("calculate_cost", '{"model": "alpha-small", "requests_per_day": NaN, "input_tokens": 1, '
-                       '"output_tokens": 1, "cache_hit_percent": 0, "mode": "batch"}'),
+    ("calculate_cost", '{"model": "alpha-small", "thinking": "off", "thinking_tokens": 0, "calls_per_day": NaN, "input_tokens": 1, '
+                       '"answer_tokens": 1, "cache_hit_percent": 0, "mode": "batch"}'),
 ])
 def test_bad_tool_arguments_are_refused(name, raw):
     with pytest.raises(ToolError):

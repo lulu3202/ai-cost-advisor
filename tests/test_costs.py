@@ -22,9 +22,9 @@ def reasons(result):
 # ---------- The seeded example ----------
 
 def test_cost_breakdown(models):
-    result = estimate(find_model(models, "alpha-small"), CHAT)
+    result = estimate(find_model(models, "alpha-small"), CHAT, "off")
     assert result["monthly_cost"] == "$465.00"
-    assert result["breakdown"] == {"uncached_input": "$150.00", "cached_input": "$15.00", "output": "$300.00"}
+    assert result["breakdown"] == {"uncached_input": "$150.00", "cached_input": "$15.00", "answer": "$300.00", "thinking": "$0.00"}
 
 
 def test_realtime_skips_the_cheapest_because_it_is_too_slow(models):
@@ -51,20 +51,20 @@ def test_batch_ignores_latency(models):
 
 @pytest.mark.parametrize("cache, cost", [(0, "$600.00"), (100, "$330.00")])
 def test_cache_extremes(models, cache, cost):
-    assert estimate(find_model(models, "alpha-small"), replace(CHAT, cache_hit_percent=cache))["monthly_cost"] == cost
+    assert estimate(find_model(models, "alpha-small"), replace(CHAT, cache_hit_percent=cache), "off")["monthly_cost"] == cost
 
 
 def test_missing_cached_price_uses_full_price(models):
     model = find_model(models, "alpha-small")
     model["prices"]["realtime"]["cached_input"] = None
-    result = estimate(model, CHAT)
+    result = estimate(model, CHAT, "off")
     assert result["monthly_cost"] == "$600.00"
     assert any("No cached price" in a for a in result["assumptions"])
 
 
 @pytest.mark.parametrize("change", [
-    {"requests_per_day": 0}, {"input_tokens": -1}, {"cache_hit_percent": 101}, {"mode": "sometimes"},
-    {"output_tokens": "500"}, {"output_tokens": None}, {"output_tokens": True}, {"output_tokens": Decimal("NaN")},
+    {"calls_per_day": 0}, {"input_tokens": -1}, {"cache_hit_percent": 101}, {"mode": "sometimes"},
+    {"answer_tokens": "500"}, {"answer_tokens": None}, {"answer_tokens": True}, {"thinking_tokens": -1}, {"answer_tokens": Decimal("NaN")},
 ])
 def test_bad_workloads_are_refused(change):
     with pytest.raises((CostError, ArithmeticError)):
@@ -87,6 +87,32 @@ def test_realtime_needs_a_latency_limit(models):
         compare(models, CHAT, "basic")
 
 
+# ---------- Thinking ----------
+
+def test_thinking_on_and_off_are_priced_separately(models):
+    model = find_model(models, "beta-mini")
+    model["latency"].append({**model["latency"][0], "effort": "none", "seconds": Decimal("1.2")})
+    result = compare([model], replace(CHAT, thinking_tokens=300), "basic", 5)
+    assert [(e["thinking"], e["monthly_cost"], e["breakdown"]["thinking"]) for e in result["ranked"]] == [
+        ("off", "$186.00", "$0.00"), ("on", "$258.00", "$72.00")]
+
+    result = compare([model], replace(CHAT, thinking_tokens=300), "basic", 2)
+    assert [e["thinking"] for e in result["ranked"]] == ["off"]
+    assert "too slow with thinking on" in reasons(result)["beta-mini"]
+
+
+def test_model_that_cannot_think_is_never_charged_for_it(models):
+    thinking = replace(CHAT, thinking_tokens=300)
+    assert estimate(find_model(models, "alpha-small"), thinking, "off")["monthly_cost"] == "$465.00"
+    with pytest.raises(CostError):
+        estimate(find_model(models, "alpha-small"), thinking, "on")
+
+
+def test_zero_thinking_warns_when_a_model_always_thinks(models):
+    result = estimate(find_model(models, "beta-mini"), BATCH, "on")
+    assert any("probably too low" in a for a in result["assumptions"])
+
+
 # ---------- Latency ----------
 
 def test_latency_shows_source_date_and_note(models):
@@ -102,6 +128,7 @@ def test_only_fast_enough_effort_levels_are_listed(models):
     top = compare(models, CHAT, "basic", 2)["ranked"][0]
     assert top["model"] == "beta-mini"
     assert [f["effort"] for f in top["latency"]] == ["none"]
+    assert top["thinking"] == "off"
 
 
 def test_reasoning_model_must_use_time_to_first_answer_token(models):

@@ -38,7 +38,7 @@ def test_tool_calls_there_and_back():
     assert answer.tool_calls[0].arguments == '{"quote_id": "Q-1"}'
     assert sent[0]["model"] == "test-model"
     assert sent[0]["reasoning"] == {"effort": "low"}
-    assert len(sent[0]["tools"]) == 6
+    assert len(sent[0]["tools"]) == len(TOOLS)
 
     provider.complete("Be helpful", [user, answer, Message("tool", "{}", tool_call_id="call_1")], TOOLS)
     assert sent[1]["input"] == [
