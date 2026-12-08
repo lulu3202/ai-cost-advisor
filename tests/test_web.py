@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from advisor.config import Config
 from advisor.web import create_app
 from tests.conftest import PRICING
-from tests.helpers import COMPARE, FakeProvider, last_result, say, use
+from tests.helpers import COMPARE, FORM, FakeProvider, last_result, say, use
 
 
 def make_browser(tmp_path, *answers):
@@ -34,9 +34,9 @@ def test_from_vague_request_to_withdrawn_quote(tmp_path):
     )
     chat_id = None
 
-    def send(message):
+    def send(message, **extra):
         nonlocal chat_id
-        data = browser.post("/api/chat", json={"chat_id": chat_id, "message": message}).json()
+        data = browser.post("/api/chat", json={"chat_id": chat_id, "message": message, **extra}).json()
         chat_id = data["chat_id"]
         return data
 
@@ -45,7 +45,7 @@ def test_from_vague_request_to_withdrawn_quote(tmp_path):
         return browser.post("/api/confirm", json=body).json()["cards"][0]["result"]["status"]
 
     assert send("I need a chatbot")["reply"] == "How many requests a day?"
-    data = send("10,000, and here is everything else")
+    data = send("Here is the form", workload=FORM | {"max_latency_seconds": "2"})
     assert data["reply"] == "alpha-small, at $465.00 a month."
     assert data["cards"][0]["result"]["ranked"][0]["model"] == "alpha-small"
     assert send("Save it for Acme")["cards"][0]["result"]["status"] == "draft"

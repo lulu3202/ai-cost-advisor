@@ -6,6 +6,7 @@ from advisor.providers.base import Message, ToolCall
 CHATBOT = dict(calls_per_day=10_000, input_tokens=2_000, answer_tokens=500, thinking_tokens=0,
                cache_hit_percent=50, mode="realtime")
 COMPARE = dict(**CHATBOT, max_latency_seconds=2, capability="basic", include_unbenchmarked=[])
+FORM = {k: v for k, v in COMPARE.items() if k != "include_unbenchmarked"}  # what the user submits
 
 
 class FakeProvider:

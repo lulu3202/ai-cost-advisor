@@ -1,6 +1,7 @@
 """The agent loop. There is one Agent per conversation."""
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from decimal import Decimal
@@ -14,11 +15,18 @@ from advisor.tools import NEEDS_CONFIRMATION, TOOLS, Toolbox, ToolError, parse_a
 
 SYSTEM_PROMPT = (Path(__file__).parent / "prompt.md").read_text()
 
+PRICING_TOOLS = {"calculate_cost", "compare_models"}
+log = logging.getLogger(__name__)
+
 STEP_LIMIT = "I stopped because this was taking too many steps. Please try asking in a simpler way."
 BLOCKED = ("I removed my answer because it included an amount that didn't come from the calculator. "
            "Any cards shown here are correct.")
 CORRECTION = ("Automatic check: your last reply included an amount of money that no tool returned, so the user "
               "hasn't seen it. Answer again, copying amounts exactly from tool results.")
+
+
+class OutOfOrder(ToolError):
+    """The model tried to price something the user hasn't checked."""
 
 
 class NotWaiting(Exception):
@@ -43,12 +51,18 @@ class Agent:
         self.waiting_calls: list[ToolCall] = []
         self.pending: dict | None = None
         self.cards: list[dict] = []
+        self.checked_workload: dict | None = None  # from the form, never from the model
+        self.approved_models: set[str] = set()  # unbenchmarked models the user agreed to include
+        self.blocked: list[dict] = []  # tool calls refused for being out of order
 
-    def send(self, text: str) -> Turn:
-        """The user sent a message."""
+    def send(self, text: str, workload: dict | None = None, approved_models=()) -> Turn:
+        """The user sent a message, perhaps by submitting the form or pressing Include."""
         if self.pending:
             raise NotWaiting("Please confirm or cancel first.")
         self.cards = []
+        if workload is not None:
+            self.checked_workload = workload if is_complete(workload) else None
+        self.approved_models |= set(approved_models)
         self.known_amounts |= find_amounts(text)
         self.messages.append(Message("user", text))
         return self._loop()
@@ -120,8 +134,13 @@ class Agent:
 
     def _run_tool(self, call: ToolCall) -> None:
         try:
-            result = self.toolbox.run(call.name, parse_arguments(call.name, call.arguments))
+            arguments = parse_arguments(call.name, call.arguments)
+            self._check_order(call.name, arguments)
+            result = self.toolbox.run(call.name, arguments)
         except (ToolError, CostError, QuoteError) as error:
+            if isinstance(error, OutOfOrder):
+                self.blocked.append({"tool": call.name, "reason": str(error)})
+                log.warning("Blocked %s: %s", call.name, error)
             self._add_result(call, {"error": str(error)})
             return
         self._add_result(call, result)
@@ -129,8 +148,27 @@ class Agent:
         if call.name != "get_prices":
             self.cards.append({"tool": call.name, "result": result})
 
+    def _check_order(self, name: str, arguments: dict) -> None:
+        """Nothing is priced until the user has checked it."""
+        if name not in PRICING_TOOLS:
+            return
+        if self.checked_workload is None:
+            raise OutOfOrder("The user hasn't submitted a complete form yet. Use show_workload_form.")
+        for field, value in self.checked_workload.items():
+            if field in arguments and arguments[field] != value:
+                raise OutOfOrder(f"{field} must be {value}, as the user submitted. "
+                                 "To change it, use show_workload_form again.")
+        if not set(arguments.get("include_unbenchmarked", [])) <= self.approved_models:
+            raise OutOfOrder("The user hasn't pressed Include for every model in include_unbenchmarked.")
+
     def _add_result(self, call: ToolCall, result: dict) -> None:
         self.messages.append(Message("tool", json.dumps(result), tool_call_id=call.id))
+
+
+def is_complete(workload: dict) -> bool:
+    """Batch work has no waiting time. Every other field must be filled in."""
+    return all(value is not None or (field == "max_latency_seconds" and workload["mode"] == "batch")
+               for field, value in workload.items())
 
 
 NUMBER = r"(\d[\d,]*(?:\.\d+)?)"

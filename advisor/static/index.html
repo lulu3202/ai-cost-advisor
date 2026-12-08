@@ -107,8 +107,15 @@
       }
       if (r.latency_note) card.append(el("p", "", r.latency_note));
       if (r.ask_user_whether_to_include.length) {
+        const ids = [...new Set(r.ask_user_whether_to_include.map((e) => e.model))];
+        const include = el("button", "plain", "Include");
+        include.onclick = () => {
+          if (sendButton.disabled) return;
+          include.disabled = true;
+          sendMessage(`Include models with no latency benchmark: ${ids.join(", ")}`, { approved_models: ids });
+        };
         card.append(el("p", "", "No latency benchmark. Include anyway?"),
-          list(r.ask_user_whether_to_include.map((e) => `${e.model}, thinking ${e.thinking}, ${e.monthly_cost} a month`)));
+          list(r.ask_user_whether_to_include.map((e) => `${e.model}, thinking ${e.thinking}, ${e.monthly_cost} a month`)), include);
       }
       if (r.left_out.length) {
         card.append(el("details", "small", el("summary", "", `Left out (${r.left_out.length})`),
@@ -175,7 +182,9 @@
         const lines = FIELDS.filter((f) => !labels[f.name].hidden).map((f) =>
           `${f.label}: ${inputs[f.name].value === "" ? "not sure" : f.choices ? f.choices[inputs[f.name].value] : inputs[f.name].value}`);
         [button, ...Object.values(inputs)].forEach((node) => { node.disabled = true; });
-        sendMessage([`Use case: ${values.use_case}`, ...lines].join("\n"));
+        const workload = Object.fromEntries(FIELDS.map((f) =>
+          [f.name, labels[f.name].hidden || inputs[f.name].value === "" ? null : inputs[f.name].value]));
+        sendMessage([`Use case: ${values.use_case}`, ...lines].join("\n"), { workload });
       };
       return card;
     }
@@ -234,9 +243,9 @@
       }
     }
 
-    function sendMessage(message) {
+    function sendMessage(message, extra = {}) {
       show(bubble(message, "user"));
-      request("/api/chat", { chat_id: chatId, message });
+      request("/api/chat", { chat_id: chatId, message, ...extra });
     }
 
     form.onsubmit = (event) => {

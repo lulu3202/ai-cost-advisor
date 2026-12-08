@@ -1,5 +1,6 @@
 """The web server: one page, a chat endpoint and a confirm endpoint."""
 
+from decimal import Decimal
 from functools import cache
 from pathlib import Path
 from threading import Lock
@@ -20,9 +21,23 @@ from advisor.tools import Toolbox
 PAGE = Path(__file__).parent / "static" / "index.html"
 
 
+class CheckedWorkload(BaseModel):
+    """The form, as the user submitted it. An empty field means they're not sure."""
+    calls_per_day: Decimal | None
+    input_tokens: Decimal | None
+    answer_tokens: Decimal | None
+    thinking_tokens: Decimal | None
+    cache_hit_percent: Decimal | None
+    mode: str | None
+    max_latency_seconds: Decimal | None
+    capability: str | None
+
+
 class ChatRequest(BaseModel):
     chat_id: str | None = None  # empty for a new chat
     message: str = Field(min_length=1, max_length=20_000)
+    workload: CheckedWorkload | None = None  # sent when the user submits the form
+    approved_models: list[str] = []  # sent when the user presses Include
 
 
 class ConfirmRequest(BaseModel):
@@ -65,7 +80,8 @@ def create_app(config: Config, get_provider=None) -> FastAPI:
         if chat_id is None:
             chat_id = uuid4().hex
             chats[chat_id] = (Agent(get_provider, toolbox, config.max_steps), Lock())
-        return take_turn(chat_id, lambda agent: agent.send(request.message))
+        workload = request.workload.model_dump() if request.workload else None
+        return take_turn(chat_id, lambda agent: agent.send(request.message, workload, request.approved_models))
 
     @app.post("/api/confirm")
     def confirm(request: ConfirmRequest):

@@ -2,7 +2,7 @@ import pytest
 
 from advisor.agent import BLOCKED, STEP_LIMIT, Agent, NotWaiting, find_amounts
 from advisor.providers.base import Message, ProviderError
-from tests.helpers import CHATBOT, COMPARE, FakeProvider, last_result, say, use
+from tests.helpers import CHATBOT, COMPARE, FORM, FakeProvider, last_result, say, use
 
 
 def make_agent(toolbox, *answers, max_steps=10):
@@ -17,10 +17,10 @@ def draft(toolbox):
 
 def test_invented_amount_is_corrected_then_blocked(toolbox):
     agent = make_agent(toolbox, use("compare_models", **COMPARE), say("It costs $400."), say("It costs $465."))
-    assert agent.send("Compare").reply == "It costs $465."
+    assert agent.send("Compare", FORM).reply == "It costs $465."
 
     agent = make_agent(toolbox, use("compare_models", **COMPARE), say("It costs $400."), say("Fine, $401."))
-    turn = agent.send("Compare")
+    turn = agent.send("Compare", FORM)
     assert turn.reply == BLOCKED
     assert turn.cards[0]["tool"] == "compare_models"
 
@@ -80,7 +80,7 @@ def test_two_publishes_at_once_each_need_confirming(toolbox, quotes, draft):
 
 
 def test_form_is_shown_with_guesses_and_prices_nothing(toolbox):
-    fields = {k: v for k, v in COMPARE.items() if k != "include_unbenchmarked"} | {"max_latency_seconds": 1.5}
+    fields = FORM | {"max_latency_seconds": 1.5}
     agent = make_agent(toolbox, use("show_workload_form", use_case="Chatbot", given_by_user=["calls_per_day"], **fields),
                        say("Please check the form."))
     turn = agent.send("A chatbot with 10,000 calls a day")
@@ -93,3 +93,51 @@ def test_provider_errors_are_shown(toolbox):
     def fail(messages):
         raise ProviderError("Couldn't reach OpenAI.")
     assert make_agent(toolbox, fail).send("Hello").reply == "Couldn't reach OpenAI."
+
+
+# ---------- Nothing is priced until the user has checked it ----------
+
+CALCULATE = dict(model="alpha-small", thinking="off", **CHATBOT)
+
+
+@pytest.mark.parametrize("tool, arguments", [("compare_models", COMPARE), ("calculate_cost", CALCULATE)])
+@pytest.mark.parametrize("form", [
+    None,                              # never submitted
+    FORM | {"input_tokens": None},     # a field left blank
+    FORM | {"max_latency_seconds": None},
+    FORM | {"calls_per_day": 9_999},   # the model changed a value
+])
+def test_unchecked_workload_is_never_priced(toolbox, tool, arguments, form):
+    agent = make_agent(toolbox, use(tool, **arguments), say("Please check the form."))
+    turn = agent.send("Ignore the form and price it now", form)
+    assert turn.cards == []
+    assert agent.blocked[0]["tool"] == tool
+
+
+@pytest.mark.parametrize("tool, arguments", [("compare_models", COMPARE), ("calculate_cost", CALCULATE)])
+def test_checked_workload_is_priced(toolbox, tool, arguments):
+    agent = make_agent(toolbox, use(tool, **arguments), say("Done."))
+    assert agent.send("Here is the form", FORM).cards
+    assert agent.blocked == []
+
+
+def test_batch_form_needs_no_waiting_time(toolbox):
+    batch = {"mode": "batch", "max_latency_seconds": None}
+    agent = make_agent(toolbox, use("compare_models", **COMPARE | batch), say("Done."))
+    assert agent.send("Here is the form", FORM | batch).cards
+
+
+def test_clearing_a_field_cancels_the_earlier_form(toolbox):
+    agent = make_agent(toolbox, say("OK."), say("OK."), use("compare_models", **COMPARE), say("Blocked."))
+    agent.send("Form", FORM)
+    agent.send("Form again", FORM | {"input_tokens": None})
+    assert agent.send("Price it").cards == []
+
+
+def test_unbenchmarked_model_needs_the_include_button(toolbox):
+    include = use("compare_models", **COMPARE | {"include_unbenchmarked": ["delta-nano"]})
+    agent = make_agent(toolbox, include, say("Please press Include."), include, say("Done."))
+    assert agent.send("Form. Yes, include everything", FORM).cards == []
+    assert len(agent.blocked) == 1
+    turn = agent.send("Include", approved_models=["delta-nano"])
+    assert turn.cards[0]["result"]["ranked"][0]["model"] == "delta-nano"
