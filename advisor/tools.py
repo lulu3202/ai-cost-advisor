@@ -151,8 +151,10 @@ class Toolbox:
     def save_quote(self, estimate_id, customer_name) -> dict:
         return self.quotes.save(estimate_id, customer_name)
 
-    def publish_quote(self, quote_id) -> dict:
-        return self.quotes.publish(quote_id)
+    # The agent adds approval_id after a person presses Confirm. The model can't send it.
 
-    def withdraw_quote(self, quote_id, reason) -> dict:
-        return self.quotes.withdraw(quote_id, reason)
+    def publish_quote(self, quote_id, approval_id=None) -> dict:
+        return self.quotes.publish(quote_id, approval_id)
+
+    def withdraw_quote(self, quote_id, reason, approval_id=None) -> dict:
+        return self.quotes.withdraw(quote_id, reason, approval_id)

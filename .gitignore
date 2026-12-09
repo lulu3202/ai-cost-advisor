@@ -1,5 +1,6 @@
 .env
 latency.json
+STOP
 .venv/
 __pycache__/
 .pytest_cache/

@@ -79,7 +79,7 @@ def create_app(config: Config, get_provider=None) -> FastAPI:
         chat_id = request.chat_id
         if chat_id is None:
             chat_id = uuid4().hex
-            chats[chat_id] = (Agent(get_provider, toolbox, config.max_steps), Lock())
+            chats[chat_id] = (Agent(get_provider, toolbox, config.max_steps, config.stop_file, requester=f"chat:{chat_id}"), Lock())
         workload = request.workload.model_dump() if request.workload else None
         return take_turn(chat_id, lambda agent: agent.send(request.message, workload, request.approved_models))
 

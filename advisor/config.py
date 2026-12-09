@@ -16,6 +16,7 @@ class Config:
     pricing_file: Path
     database: Path
     latency_file: Path | None = None
+    stop_file: Path | None = None
 
 
 def load_config(path: Path = ROOT / "config.toml") -> Config:
@@ -29,4 +30,5 @@ def load_config(path: Path = ROOT / "config.toml") -> Config:
         pricing_file=path.parent / app["pricing_file"],
         database=path.parent / app["database"],
         latency_file=path.parent / app["latency_file"] if "latency_file" in app else None,
+        stop_file=path.parent / app["stop_file"] if "stop_file" in app else None,
     )

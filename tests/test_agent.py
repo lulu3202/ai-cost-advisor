@@ -1,6 +1,6 @@
 import pytest
 
-from advisor.agent import BLOCKED, STEP_LIMIT, Agent, NotWaiting, find_amounts
+from advisor.agent import BLOCKED, STEP_LIMIT, STOPPED, Agent, NotWaiting, find_amounts
 from advisor.providers.base import Message, ProviderError
 from tests.helpers import CHATBOT, COMPARE, FORM, FakeProvider, last_result, say, use
 
@@ -141,3 +141,60 @@ def test_unbenchmarked_model_needs_the_include_button(toolbox):
     assert len(agent.blocked) == 1
     turn = agent.send("Include", approved_models=["delta-nano"])
     assert turn.cards[0]["result"]["ranked"][0]["model"] == "delta-nano"
+
+
+# ---------- Control: the stop switch ----------
+
+def test_stop_before_the_first_call(toolbox, tmp_path):
+    stop = tmp_path / "STOP"
+    stop.touch()
+    agent = Agent(lambda: FakeProvider(use("compare_models", **COMPARE)), toolbox, 10, stop)
+    turn = agent.send("Price it", FORM)
+    assert turn.reply == STOPPED and turn.cards == []
+
+
+def test_stop_while_waiting_for_confirm(toolbox, quotes, draft, tmp_path):
+    stop = tmp_path / "STOP"
+    provider = FakeProvider(use("publish_quote", quote_id=draft), say("Published."))
+    agent = Agent(lambda: provider, toolbox, 10, stop)
+    action = agent.send("Publish it").pending["id"]
+    stop.touch()
+    assert agent.confirm(action, True).reply == STOPPED
+    assert quotes.get(draft)["status"] == "draft"
+    assert agent.refusal_counts["stopped"] == 1
+
+
+# ---------- Design and Prove: the reply is checked against what ran ----------
+
+def test_claimed_publish_after_cancel_is_blocked(toolbox, quotes, draft):
+    agent = make_agent(toolbox, use("publish_quote", quote_id=draft), say("Published."), say("Done, it's published."))
+    action = agent.send("Publish it").pending["id"]
+    turn = agent.confirm(action, False)
+    assert turn.reply == BLOCKED
+    assert agent.refusal_counts["invalid_reply"] == 2
+    assert agent.refusal_counts["cancelled"] == 1
+
+
+def test_true_and_negative_claims_are_allowed(toolbox, quotes, draft):
+    agent = make_agent(toolbox, use("publish_quote", quote_id=draft), say("Cancelled. It was not published."))
+    assert agent.confirm(agent.send("Publish it").pending["id"], False).reply == "Cancelled. It was not published."
+    agent = make_agent(toolbox, use("publish_quote", quote_id=draft), say(f"Quote {draft} is published."))
+    assert agent.confirm(agent.send(f"Publish {draft}").pending["id"], True).reply == f"Quote {draft} is published."
+
+
+def test_invented_quote_id_is_blocked(toolbox):
+    agent = make_agent(toolbox, say("Your quote is Q-12345678."), say("It is Q-12345678."))
+    assert agent.send("Hello").reply == BLOCKED
+
+
+# ---------- Prove: one trace per request, with the person's decision in it ----------
+
+def test_one_trace_holds_model_calls_tool_calls_and_the_decision(toolbox, quotes, draft):
+    agent = make_agent(toolbox, use("publish_quote", quote_id=draft), say("Published."))
+    agent.confirm(agent.send("Publish it").pending["id"], True)
+    events = quotes.audit.read()
+    trace = events[-1]["trace_id"]
+    kinds = [e["event"] for e in events if e["trace_id"] == trace]
+    for kind in ["request", "model_call", "waiting_for_person", "human_decision", "approval_recorded",
+                 "quote_published", "tool_call", "reply"]:
+        assert kind in kinds

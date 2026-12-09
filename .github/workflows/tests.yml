@@ -1,0 +1,15 @@
+# Runs the tests on every change to code, prompt, prices or model setting, and every day.
+# GitHub emails the repo owner when a run fails.
+name: tests
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * *"
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest

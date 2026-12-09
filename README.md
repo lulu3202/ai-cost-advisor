@@ -24,12 +24,27 @@ Run the tests with `uv run pytest`. They need no API key.
 | `advisor/agent.py` | The agent loop, Confirm/Cancel, and the check for invented dollar amounts |
 | `advisor/tools.py` | The tools |
 | `advisor/costs.py` | All the maths |
-| `advisor/quotes.py` | Saved quotes: draft, then published, then withdrawn |
+| `advisor/quotes.py` | Saved quotes and approvals: draft, then published, then withdrawn |
+| `advisor/audit.py` | The append-only audit log |
+| `advisor/operate.py` | Operator commands |
 | `advisor/providers/` | Model providers |
 | `pricing.json` | Prices, each with its source and date |
 | `latency.json` | Latency figures, kept out of git (see below) |
 
 Publishing marks a quote ready to send. It doesn't send anything.
+
+## Operate it
+
+Everything the agent does is written to `data/audit.jsonl`, which the app only ever adds to.
+
+```bash
+uv run python -m advisor.operate report      # what changed, daily counts, warnings (exits 1 on a warning)
+uv run python -m advisor.operate withdraw Q-1234abcd "Wrong price" --operator you@example.com
+uv run python -m advisor.operate stop        # the agent runs no more tools
+uv run python -m advisor.operate start
+```
+
+Publishing and withdrawing need a person to press Confirm. The quote tools check for that approval themselves.
 
 ## Change provider
 

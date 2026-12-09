@@ -1,0 +1,36 @@
+"""Operate: reports and warning rules read the record, never the model."""
+
+import sqlite3
+from contextlib import closing
+
+from advisor.operate import changes, daily_counts, find_problems
+from tests.helpers import CHATBOT
+from tests.test_quotes import publish
+
+
+def save(toolbox, customer="Acme"):
+    return toolbox.save_quote(toolbox.calculate_cost("alpha-small", "off", **CHATBOT)["estimate_id"], customer)["id"]
+
+
+def test_report_lists_changes_and_daily_counts(toolbox, quotes):
+    publish(quotes, save(toolbox))
+    events = quotes.audit.read()
+    assert [e["event"] for e in changes(events)] == ["quote_saved", "quote_published"]
+    (counts,) = daily_counts(events).values()
+    assert counts["quote_published"] == 1
+
+
+def test_no_warnings_for_quotes_made_through_the_agent(toolbox, quotes):
+    publish(quotes, save(toolbox))
+    assert find_problems(quotes) == []
+
+
+def test_warns_about_changes_made_around_the_agent(toolbox, quotes):
+    quote_id = save(toolbox)
+    with closing(sqlite3.connect(quotes.path)) as db, db:
+        db.execute("UPDATE quotes SET status = 'published' WHERE id = ?", (quote_id,))
+        db.execute("INSERT INTO quotes (id, customer, status, estimate, created_at) "
+                   "VALUES ('Q-00000000', 'Sneaky', 'draft', '{}', 'now')")
+    problems = find_problems(quotes)
+    assert any(f"{quote_id} is published with no approved publish" in p for p in problems)
+    assert any("Q-00000000 was created outside the agent" in p for p in problems)
