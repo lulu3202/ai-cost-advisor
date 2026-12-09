@@ -8,4 +8,5 @@ reasoning_effort = "low"
 [app]
 max_steps = 10               # most model calls per message
 pricing_file = "pricing.json"
+latency_file = "latency.json"   # optional, kept out of git: see README
 database = "data/quotes.db"

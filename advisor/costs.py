@@ -36,8 +36,12 @@ def plain(number: Decimal) -> str:
 
 # ---------- pricing.json ----------
 
-def load_models(path: Path) -> list[dict]:
+def load_models(path: Path, latency_file: Path | None = None) -> list[dict]:
     models = json.loads(path.read_text(), parse_float=Decimal)["models"]
+    if latency_file and latency_file.exists():
+        figures = json.loads(latency_file.read_text(), parse_float=Decimal)["models"]
+        for model in models:
+            model["latency"] = figures.get(model["id"], [])
     for model in models:
         try:
             check_model(model)

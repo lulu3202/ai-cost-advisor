@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from decimal import Decimal
 
@@ -5,6 +6,7 @@ import pytest
 
 from advisor.config import load_config
 from advisor.costs import BENCHMARK_NOTE, CostError, Workload, check_model, compare, estimate, find_model, load_models
+from tests.conftest import PRICING
 from tests.helpers import CHATBOT
 
 CHAT = Workload(**CHATBOT)
@@ -139,4 +141,15 @@ def test_reasoning_model_must_use_time_to_first_answer_token(models):
 
 
 def test_real_pricing_file_is_valid():
-    assert load_models(load_config().pricing_file)
+    config = load_config()
+    assert load_models(config.pricing_file, config.latency_file)
+
+
+def test_latency_figures_can_come_from_their_own_file(tmp_path):
+    figure = {"effort": "low", "metric": "time_to_first_answer_token", "seconds": 4.0,
+              "source_url": "https://example.com/beta", "retrieved": "2026-12-07"}
+    latency_file = tmp_path / "latency.json"
+    latency_file.write_text(json.dumps({"models": {"beta-mini": [figure]}}))
+    models = load_models(PRICING, latency_file)
+    assert find_model(models, "beta-mini")["latency"][0]["seconds"] == 4
+    assert find_model(models, "alpha-small")["latency"] == []

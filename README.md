@@ -26,7 +26,8 @@ Run the tests with `uv run pytest`. They need no API key.
 | `advisor/costs.py` | All the maths |
 | `advisor/quotes.py` | Saved quotes: draft, then published, then withdrawn |
 | `advisor/providers/` | Model providers |
-| `pricing.json` | Prices and latency figures, each with its source and date |
+| `pricing.json` | Prices, each with its source and date |
+| `latency.json` | Latency figures, kept out of git (see below) |
 
 Publishing marks a quote ready to send. It doesn't send anything.
 
@@ -40,4 +41,21 @@ Add one file, such as `advisor/providers/claude.py`, with a `create(model, optio
 - Prices and latency are copied by hand into `pricing.json`, so they go out of date.
 - One thinking-token count is used for every model and effort level. Real use varies, so measure it in a trial.
 - Capability levels in `pricing.json` are our own judgement.
-- Latency figures come from [Artificial Analysis](https://artificialanalysis.ai). They are benchmark averages, not guarantees. Its terms allow only personal, noncommercial use, so check with them before using this with customers.
+- Latency figures are benchmark averages, not guarantees.
+
+## Latency figures
+
+Real-time ranking needs each model's time to first answer token. This repo doesn't include them, because the source we used, [Artificial Analysis](https://artificialanalysis.ai), allows only personal, noncommercial use of its data. Without them, the agent asks before including any model in a real-time ranking.
+
+To add your own, create `latency.json`, which git ignores:
+
+```json
+{"models": {
+  "gpt-6-luna": [
+    {"effort": "none", "metric": "time_to_first_answer_token", "seconds": 1.1,
+     "source_url": "https://example.com/where-you-read-it", "retrieved": "2026-12-07"}
+  ]
+}}
+```
+
+Use one entry per effort level. For reasoning models, use time to first answer token, not time to first token.

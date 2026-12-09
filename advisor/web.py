@@ -51,7 +51,7 @@ def create_app(config: Config, get_provider=None) -> FastAPI:
     # Only answer requests addressed to this machine.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
-    toolbox = Toolbox(load_models(config.pricing_file), QuoteStore(config.database))
+    toolbox = Toolbox(load_models(config.pricing_file, config.latency_file), QuoteStore(config.database))
     chats: dict[str, tuple[Agent, Lock]] = {}  # kept in memory, so a restart clears them
 
     if get_provider is None:
