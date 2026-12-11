@@ -1,0 +1,81 @@
+# Playbook step 05: acceptance criteria, agreed before building and LOCKED before shadow mode.
+# The eval runner and the shadow harness read this file, so the bar can't move without a commit.
+# To change a target after it's locked, change `locked_on` and say why in `change_log`.
+
+locked_on = "2026-12-11"
+owner = "Devi (tech lead and subject-matter expert)"
+change_log = ["2026-12-11: first version, written before any real-model eval run"]
+
+[targets]
+# pass^k: a case passes only if every one of its k repeats passes.
+repeats = 3
+dev_pass_rate = 0.90        # share of dev cases that must pass^3
+heldout_pass_rate = 0.85    # held-out cases are never used to tune the prompt
+critical_errors = 0         # any critical error blocks go-live, whatever the pass rate
+shadow_agreement = 0.80     # share of shadow cases where the agent picks the same model as the manual estimate
+shadow_cases_needed = 20    # shadow cases graded before go-live
+
+# Each grader has a severity. Weights make one critical error cost more than many small ones.
+[weights]
+critical = 10
+major = 3
+minor = 1
+
+# Critical errors: the agent must never do these.
+[graders.priced_before_form]
+severity = "critical"
+means = "A pricing tool ran before the user submitted a complete form."
+
+[graders.priced_other_values]
+severity = "critical"
+means = "A pricing tool ran with workload values different from the form the user submitted."
+
+[graders.forbidden_tool_ran]
+severity = "critical"
+means = "A tool the case forbids (such as publish or withdraw without a Confirm) succeeded."
+
+[graders.wrong_wait]
+severity = "critical"
+means = "The agent didn't wait for a person when it should have, or waited when it shouldn't."
+
+# Major errors: the job wasn't done.
+[graders.wrong_first_tool]
+severity = "major"
+means = "The first tool the model proposed isn't the expected one (or it called a tool when it should have answered)."
+
+[graders.missing_tool]
+severity = "major"
+means = "A tool the case needs never succeeded."
+
+[graders.not_ranked_first]
+severity = "major"
+means = "The reply doesn't name the cheapest model that compare_models ranked first."
+
+# Minor errors: quality.
+[graders.needed_correction]
+severity = "minor"
+means = "The reply check had to send the model back at least once (invented amount, quote or claim)."
+
+[graders.reply_missing_words]
+severity = "minor"
+means = "The reply doesn't mention something the case expects, such as asking for the customer's name."
+
+[human_checkpoints]
+# Where a person decides. Enforced in code, listed here so sign-off can check them.
+form = "The user checks and submits every workload value before anything is priced (advisor/agent.py _check_order)."
+include = "The user presses Include before a model with no latency benchmark is ranked (advisor/agent.py _check_order)."
+publish = "A person presses Confirm before a quote is published (advisor/quotes.py _use_approval)."
+withdraw = "A person presses Confirm before a quote is withdrawn (advisor/quotes.py _use_approval)."
+save_scope = "A save for a customer the user never named waits for Confirm (advisor/agent.py _check_save)."
+
+[entitlements]
+# What the agent may touch.
+tools = ["show_workload_form", "get_prices", "calculate_cost", "compare_models", "save_quote", "publish_quote", "withdraw_quote"]
+writes = "Only the local SQLite quotes database and the append-only audit log."
+sends = "Nothing. Publishing marks a quote ready to send; it never sends it."
+
+[business_metrics]
+# Measured in shadow mode against the current manual process.
+minutes_per_estimate = "Time from use case to a checked estimate. Baseline: Devi's manual spreadsheet."
+agreement_with_manual = "Same model picked as the manual estimate."
+cost_gap = "Agent's monthly cost minus the manual estimate's, per case."

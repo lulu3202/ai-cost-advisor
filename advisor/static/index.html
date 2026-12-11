@@ -196,12 +196,16 @@
       return quoteCard(result);
     }
     function confirmCard(action) {
-      const { id } = action.quote;
-      const publish = action.tool === "publish_quote";
+      const { id, customer } = action.quote;
+      const titles = {
+        publish_quote: `Publish quote ${id}?`,
+        withdraw_quote: `Withdraw quote ${id}?`,
+        save_quote: `Save a quote for ${customer}? You didn't name this customer.`,
+      };
       const yes = el("button", "", "Confirm");
       const no = el("button", "plain", "Cancel");
       const card = el("div", "card confirm",
-        el("h2", "", publish ? `Publish quote ${id}?` : `Withdraw quote ${id}?`),
+        el("h2", "", titles[action.tool]),
         el("p", "", quoteLine(action.quote)),
         action.reason ? el("p", "small", `Reason: ${action.reason}`) : null,
         el("div", "buttons", yes, no));

@@ -1,0 +1,1 @@
+case_id,date,use_case,calls_per_day,input_tokens,answer_tokens,thinking_tokens,cache_hit_percent,mode,max_latency_seconds,capability,manual_model,manual_monthly_cost,manual_by,manual_minutes

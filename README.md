@@ -28,6 +28,8 @@ Run the tests with `uv run pytest`. They need no API key.
 | `advisor/audit.py` | The append-only audit log |
 | `advisor/operate.py` | Operator commands |
 | `advisor/providers/` | Model providers |
+| `evals/` | Golden set, graders, eval runner and shadow mode |
+| `playbook/` | The 13 playbook steps and the scorecards |
 | `pricing.json` | Prices, each with its source and date |
 | `latency.json` | Latency figures, kept out of git (see below) |
 
@@ -40,11 +42,22 @@ Everything the agent does is written to `data/audit.jsonl`, which the app only e
 ```bash
 uv run python -m advisor.operate report      # what changed, daily counts, warnings (exits 1 on a warning)
 uv run python -m advisor.operate withdraw Q-1234abcd "Wrong price" --operator you@example.com
+uv run python -m advisor.operate discard Q-1234abcd "Saved by mistake" --operator you@example.com
+uv run --env-file .env python -m advisor.operate smoke   # checks config, prices, key and database
 uv run python -m advisor.operate stop        # the agent runs no more tools
 uv run python -m advisor.operate start
 ```
 
-Publishing and withdrawing need a person to press Confirm. The quote tools check for that approval themselves.
+Publishing and withdrawing need a person to press Confirm. The quote tools check for that approval themselves. Saving a quote for a customer you never named also waits for Confirm.
+
+## Evals and the playbook
+
+```bash
+uv run --env-file .env python -m evals.run_evals     # golden set against the real model, pass^3
+uv run --env-file .env python -m evals.shadow        # compare with your own hand-made estimates
+```
+
+The targets are locked in `evals/acceptance_criteria.toml`. The walk through Anthropic's 13-step agent playbook, and the scorecards before and after, are in [`playbook/`](playbook/README.md).
 
 ## Change provider
 

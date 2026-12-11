@@ -126,3 +126,29 @@ def test_undo_drill_changes_only_the_wrong_quote(toolbox, quotes):
     assert {q: after[q] for q in ids[1:]} == {q: before[q] for q in ids[1:]}
     last = quotes.audit.read()[-1]
     assert (last["event"], last["operator"], last["reason"]) == ("quote_withdrawn", "ops@example.com", "Wrong price")
+
+
+# ---------- Recover: a draft saved by mistake can be discarded in one logged step ----------
+
+def test_discard_drill_changes_only_the_wrong_draft(toolbox, quotes):
+    ids = [toolbox.save_quote(toolbox.calculate_cost("alpha-small", "off", **CHATBOT)["estimate_id"], name)["id"]
+           for name in ["Acme", "Beta"]]
+    before = quotes.get(ids[1])
+
+    discarded = quotes.discard(ids[0], "Saved by mistake", "ops@example.com")
+
+    assert discarded["status"] == "discarded"
+    assert quotes.get(ids[1]) == before
+    last = quotes.audit.read()[-1]
+    assert (last["event"], last["operator"], last["reason"]) == ("quote_discarded", "ops@example.com",
+                                                                 "Saved by mistake")
+    with pytest.raises(QuoteError):  # a discarded quote can't be published, even with an approval
+        publish(quotes, ids[0])
+
+
+def test_discard_needs_a_draft_a_reason_and_an_operator(quotes, quote):
+    with pytest.raises(QuoteError):
+        quotes.discard(quote["id"], " ", "ops@example.com")
+    publish(quotes, quote["id"])
+    with pytest.raises(QuoteError):
+        quotes.discard(quote["id"], "Too late", "ops@example.com")

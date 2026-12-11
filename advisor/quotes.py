@@ -1,4 +1,7 @@
-"""Stores estimates and quotes, and enforces the status rules: draft, then published, then withdrawn."""
+"""Stores estimates and quotes, and enforces the status rules: draft, then published, then withdrawn.
+
+A draft that should never have been saved can be discarded by an operator instead.
+"""
 
 import json
 import sqlite3
@@ -121,4 +124,15 @@ class QuoteStore:
             return self.require_status(quote_id, "published")
         self.audit.record("quote_withdrawn", quote_id=quote_id, reason=reason, approval_id=approval_id,
                           operator=operator)
+        return self.get(quote_id)
+
+    def discard(self, quote_id: str, reason: str, operator: str) -> dict:
+        """The operator's one-step undo for a draft saved by mistake. The row stays, marked discarded."""
+        if not reason.strip() or not operator.strip():
+            raise QuoteError("Discarding needs a reason and the operator's name.")
+        changed = self._write("UPDATE quotes SET status = 'discarded', withdrawn_at = ?, withdraw_reason = ? "
+                              "WHERE id = ? AND status = 'draft'", now(), reason, quote_id)
+        if not changed:
+            return self.require_status(quote_id, "draft")
+        self.audit.record("quote_discarded", quote_id=quote_id, reason=reason, operator=operator)
         return self.get(quote_id)

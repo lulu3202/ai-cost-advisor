@@ -30,3 +30,4 @@ def use(tool, **arguments):
 
 def last_result(messages):
     return json.loads([m for m in messages if m.role == "tool"][-1].text)
+CALCULATE = dict(model="alpha-small", thinking="off", **CHATBOT)
