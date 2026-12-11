@@ -13,6 +13,7 @@ import importlib
 import os
 import sys
 from collections import Counter, defaultdict
+from datetime import date
 
 from advisor.config import ROOT, load_config
 from advisor.costs import Workload, estimate, find_model, load_models
@@ -93,10 +94,24 @@ def smoke(config) -> int:
     check("the audit log is writable", lambda: QuoteStore(config.database).audit.record("smoke_test") or "")
     check("the stop switch is off", lambda: require_started(config.stop_file))
     check("a known workload prices correctly", known_answer)
+    check(f"every price was read in the last {PRICE_MAX_AGE_DAYS} days", lambda: fresh_prices(config))
 
     for ok, name, detail in checks:
         print(f"  {'PASS' if ok else 'FAIL'}  {name}{': ' + detail if detail else ''}")
     return 0 if all(ok for ok, _, _ in checks) else 1
+
+
+PRICE_MAX_AGE_DAYS = 60
+
+
+def fresh_prices(config) -> str:
+    """Prices are copied by hand, so they drift. Old ones fail the smoke test."""
+    today = date.today()
+    old = [m["id"] for m in load_models(config.pricing_file)
+           if (today - date.fromisoformat(m["retrieved"])).days > PRICE_MAX_AGE_DAYS]
+    if old:
+        raise RuntimeError(f"update these in pricing.json: {', '.join(old)}")
+    return ""
 
 
 KEYS = {"openai": "OPENAI_API_KEY", "claude": "ANTHROPIC_API_KEY"}

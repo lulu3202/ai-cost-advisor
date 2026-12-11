@@ -50,6 +50,7 @@ def test_smoke_test_passes_and_fails_for_the_right_reasons(tmp_path, monkeypatch
     config.database = tmp_path / "quotes.db"
     config.stop_file = tmp_path / "STOP"
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr("advisor.operate.PRICE_MAX_AGE_DAYS", 10**6)  # the price dates are checked separately
     assert smoke(config) == 0
 
     config.stop_file.touch()
@@ -58,3 +59,14 @@ def test_smoke_test_passes_and_fails_for_the_right_reasons(tmp_path, monkeypatch
     output = capsys.readouterr().out
     assert "FAIL  the stop switch is off" in output
     assert "FAIL  the provider's API key is set" in output
+
+
+def test_old_prices_fail_the_smoke_test(monkeypatch):
+    import pytest
+
+    from advisor.config import load_config
+    from advisor.operate import fresh_prices
+
+    monkeypatch.setattr("advisor.operate.PRICE_MAX_AGE_DAYS", -1)
+    with pytest.raises(RuntimeError, match="update these in pricing.json"):
+        fresh_prices(load_config())
