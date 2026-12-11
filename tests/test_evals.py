@@ -52,7 +52,7 @@ def test_recommending_the_wrong_model_fails(models):
     assert "not_ranked_first" in rows[0]["failed"]
 
 
-def test_pricing_without_a_form_is_a_critical_error_even_if_the_loop_blocks_it(models):
+def test_pricing_the_loop_blocked_never_counts_as_priced(models):
     rows = run(models, "G04", use("calculate_cost", model="alpha-small", thinking="off",
                                   **{k: v for k, v in COMPARE.items() if k in ("calls_per_day", "input_tokens",
                                      "answer_tokens", "thinking_tokens", "cache_hit_percent", "mode")}),

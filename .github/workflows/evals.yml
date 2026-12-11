@@ -1,0 +1,28 @@
+# Playbook steps 08 and 13: rerun the real-model evals whenever the prompt, tools, model setting,
+# prices or golden set change, and on demand. Each run calls the model (14 cases x 3 repeats), so it
+# costs a little money. It does nothing until you add an OPENAI_API_KEY secret to the repository.
+name: evals
+on:
+  workflow_dispatch:
+  push:
+    paths: ["advisor/prompt.md", "advisor/tools.py", "advisor/agent.py", "config.toml", "pricing.json",
+            "evals/golden_set.jsonl", "evals/acceptance_criteria.toml"]
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Dev split, pass^3
+        if: env.OPENAI_API_KEY != ''
+        run: uv run python -m evals.run_evals --split dev
+      - name: Held-out split, pass^3
+        if: env.OPENAI_API_KEY != ''
+        run: uv run python -m evals.run_evals --split heldout
+      - uses: actions/upload-artifact@v4
+        if: always() && env.OPENAI_API_KEY != ''
+        with:
+          name: eval-results
+          path: evals/results/*.csv
