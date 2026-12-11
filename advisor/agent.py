@@ -25,9 +25,12 @@ BLOCKED = ("I removed my answer because it claimed something the app didn't do o
 CORRECTION = ("Automatic check: the user hasn't seen your last reply, because {problem} "
               "Answer again, saying only what the tool results show.")
 
-# Words that claim an action happened, and the tool that must have succeeded for them to be true.
-CLAIMS = {"saved": "save_quote", "published": "publish_quote", "withdrawn": "withdraw_quote"}
+# Words that claim an action happened: the tool that must have succeeded in this request for them to be
+# true, and the status a quote must have when the claim names it.
+CLAIMS = {"saved": ("save_quote", None), "published": ("publish_quote", "published"),
+          "withdrawn": ("withdraw_quote", "withdrawn")}
 NEGATIONS = ("not ", "n't ", "never ", "nothing ", "no ")
+QUOTE_ID = re.compile(r"\bQ-[0-9a-f]{8}\b")
 
 
 class OutOfOrder(ToolError):
@@ -63,8 +66,11 @@ class Agent:
         self.approved_models: set[str] = set()  # unbenchmarked models the user agreed to include
         self.blocked: list[dict] = []  # every refusal, also written to the audit log
         self.refusal_counts: Counter = Counter()
-        self.succeeded: set[str] = set()  # tools that have really run in this chat
+        self.done_this_request: set[str] = set()  # tools that have really run since the user last wrote
+        self.quote_status: dict[str, str] = {}  # each quote's status, as the tools returned it
         self.known_quote_ids: set[str] = set()
+        self.estimates: dict[str, dict] = {}  # estimates made in this chat, by id
+        self.user_texts: list[str] = []  # everything the user typed, for the scope check
 
     def send(self, text: str, workload: dict | None = None, approved_models=()) -> Turn:
         """The user sent a message, perhaps by submitting the form or pressing Include."""
@@ -74,6 +80,8 @@ class Agent:
         self.audit.record("request", requester=self.requester, text=text, form=workload,
                           approved_models=list(approved_models))
         self.cards = []
+        self.done_this_request = set()
+        self.user_texts.append(text)
         if workload is not None:
             self.checked_workload = workload if is_complete(workload) else None
         self.approved_models |= set(approved_models)
@@ -90,14 +98,16 @@ class Agent:
         self.cards = []
         action, self.pending = self.pending, None
         self.audit.record("human_decision", requester=self.requester, action_id=action_id,
-                          tool=action["tool"], quote_id=action["quote"]["id"], approved=approved)
+                          tool=action["tool"], quote_id=action["quote"].get("id"), approved=approved)
         call = self.waiting_calls.pop(0)
         if self._stopped():
             self.waiting_calls.insert(0, call)
             return self._halt()
-        if approved:
+        if approved and call.name in NEEDS_CONFIRMATION:
             self.toolbox.quotes.record_approval(action_id, action["quote"]["id"], call.name)
             self._run_tool(call, approval_id=action_id)
+        elif approved:  # an out-of-scope save that the person agreed to
+            self._run_tool(call)
         else:
             self._refuse(call, "cancelled", "The user pressed Cancel, so nothing changed.")
         return self._loop()
@@ -163,22 +173,44 @@ class Agent:
         return Turn(STEP_LIMIT, self.cards)
 
     def _check_reply(self, text: str) -> str | None:
-        """Why the reply can't be shown, or None if it matches what ran."""
+        """Why the reply can't be shown, or None if it matches what ran.
+
+        A claim that names a quote must match that quote's status, as the tools returned it. A claim that
+        names no quote must match a tool that succeeded in this request, not earlier in the chat.
+        """
         if not find_amounts(text) <= self.known_amounts:
             return "it includes an amount of money that no tool returned."
-        for quote_id in set(re.findall(r"\bQ-[0-9a-f]{8}\b", text)) - self.known_quote_ids:
+        for quote_id in set(QUOTE_ID.findall(text)) - self.known_quote_ids:
             return f"it mentions quote {quote_id}, which no tool returned."
-        lowered = text.lower()
-        for match in re.finditer(r"\b(saved|published|withdrawn)\b", lowered):
-            before = lowered[max(0, match.start() - 25):match.start()]
-            if CLAIMS[match[1]] not in self.succeeded and not any(n in before for n in NEGATIONS):
-                return f"it says something was {match[1]}, but nothing was."
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+            lowered = sentence.lower()
+            for match in re.finditer(r"\b(saved|published|withdrawn)\b", lowered):
+                before = lowered[max(0, match.start() - 25):match.start()]
+                if any(n in before for n in NEGATIONS):
+                    continue
+                tool, status = CLAIMS[match[1]]
+                quote_id = claimed_quote(sentence, match.start())
+                if quote_id is None:
+                    if tool not in self.done_this_request:
+                        return f"it says something was {match[1]}, but nothing was in this request."
+                elif quote_id not in self.quote_status:
+                    return f"it says quote {quote_id} was {match[1]}, but no tool showed that quote's status."
+                elif status and self.quote_status[quote_id] != status:
+                    return (f"it says quote {quote_id} was {match[1]}, "
+                            f"but that quote is {self.quote_status[quote_id]}.")
         return None
 
     def _run_waiting_calls(self) -> None:
         """Runs tool calls in order, stopping at one that needs the user to confirm."""
         while self.waiting_calls:
             call = self.waiting_calls[0]
+            if call.name == "save_quote":
+                outcome = self._check_save(call)
+                if outcome == "waiting":
+                    return
+                if outcome == "refused":
+                    self.waiting_calls.pop(0)
+                    continue
             if call.name in NEEDS_CONFIRMATION:
                 try:
                     arguments = parse_arguments(call.name, call.arguments)
@@ -208,12 +240,45 @@ class Agent:
             self._refuse(call, type(error).__name__, str(error))
             return
         self.audit.record("tool_call", tool=call.name, arguments=arguments, ok=True)
-        self.succeeded.add(call.name)
-        self.known_quote_ids |= set(re.findall(r"\bQ-[0-9a-f]{8}\b", json.dumps(result)))
+        self.done_this_request.add(call.name)
+        self._remember(result)
         self._add_result(call, result)
         self.known_amounts |= find_amounts(json.dumps(result))
         if call.name != "get_prices":
             self.cards.append({"tool": call.name, "result": result})
+
+    def _remember(self, result: dict) -> None:
+        """Notes the quote ids, statuses and estimates a tool returned, for the later checks."""
+        self.known_quote_ids |= set(QUOTE_ID.findall(json.dumps(result)))
+        if "id" in result and "status" in result:
+            self.quote_status[result["id"]] = result["status"]
+        for entry in [result, *result.get("ranked", [])]:
+            if "estimate_id" in entry:
+                self.estimates[entry["estimate_id"]] = entry
+
+    def _check_save(self, call: ToolCall) -> str | None:
+        """Scope check for save_quote: "refused", "waiting" for the user to confirm, or None to run it.
+
+        The estimate must come from this chat, or the save is refused. The customer name must be one the
+        user typed, or the save waits for the user to press Confirm.
+        """
+        try:
+            arguments = parse_arguments(call.name, call.arguments)
+        except ToolError:
+            return None  # _run_tool refuses it with the reason
+        estimate = self.estimates.get(arguments["estimate_id"])
+        if estimate is None:
+            self._refuse(call, "out_of_scope", f"There is no estimate {arguments['estimate_id']} in this chat.")
+            return "refused"
+        customer = arguments["customer_name"].strip().lower()
+        if customer and any(customer in text.lower() for text in self.user_texts):
+            return None
+        reason = f"The user didn't give the customer name {arguments['customer_name']!r}."
+        self._record_refusal(call.name, "out_of_scope", reason)
+        self.pending = {"id": uuid4().hex, "tool": call.name, "reason": reason, "trace_id": current_trace.get(),
+                        "quote": {"id": None, "customer": arguments["customer_name"], "estimate": estimate}}
+        self.audit.record("waiting_for_person", action_id=self.pending["id"], tool=call.name, quote_id=None)
+        return "waiting"
 
     def _check_order(self, name: str, arguments: dict) -> None:
         """Nothing is priced until the user has checked it."""
@@ -240,6 +305,13 @@ class Agent:
 
     def _add_result(self, call: ToolCall, result: dict) -> None:
         self.messages.append(Message("tool", json.dumps(result), tool_call_id=call.id))
+
+
+def claimed_quote(sentence: str, position: int) -> str | None:
+    """The quote a claim is about: the nearest id before the claim word, else the first one after it."""
+    before = QUOTE_ID.findall(sentence[:position])
+    after = QUOTE_ID.findall(sentence[position:])
+    return before[-1] if before else (after[0] if after else None)
 
 
 def is_complete(workload: dict) -> bool:
